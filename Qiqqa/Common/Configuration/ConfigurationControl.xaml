@@ -81,6 +81,21 @@
                             <TextBlock FontStyle="Italic" TextWrapping="Wrap">
                                 When you add a new PDF to Qiqqa, it uses several heuristics to automatically associate BibTeX with your PDF.  If you prefer to do this manually, deselect this box.
                             </TextBlock>
+                            <CheckBox Margin="0,15,0,0" FontSize="15" IsChecked="{Binding Metadata_UseResearchProviders}">
+                                Crossref automatic bibliographic lookup (experimental)
+                            </CheckBox>
+                            <TextBlock TextWrapping="Wrap" FontStyle="Italic">Opt in to sending document titles (not PDF contents) to Crossref. Existing BibTeX is preserved. Also enable Automatically associate BibTeX with PDFs.</TextBlock>
+                            <CheckBox Margin="0,10,0,0" FontSize="15" IsChecked="{Binding Metadata_OpenAlexFallback}">
+                                OpenAlex fallback
+                            </CheckBox>
+                            <TextBlock TextWrapping="Wrap" FontStyle="Italic">Set OPENALEX_API_KEY in your Windows user environment before starting Qiqqa.</TextBlock>
+                            <CheckBox Margin="0,10,0,0" FontSize="15" IsChecked="{Binding Metadata_AutoKeywordTags}">
+                                Automatically tag PDFs using title and first-page keywords
+                            </CheckBox>
+                            <CheckBox Margin="0,5,0,0" IsChecked="{Binding Metadata_ReuseOnlyExistingTags}">
+                                Reuse existing tags only
+                            </CheckBox>
+                            <TextBlock TextWrapping="Wrap" FontStyle="Italic">Local processing. Existing tags are preserved. When reuse-only is disabled, explicit author keywords may create new tags (up to eight per document).</TextBlock>
                             <CheckBox
                                 Margin="0,15,0,0"
                                 FontSize="15"
