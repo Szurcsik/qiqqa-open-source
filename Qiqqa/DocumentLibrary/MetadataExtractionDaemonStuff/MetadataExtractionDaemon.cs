@@ -251,62 +251,21 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
             return true;
         }
 
-        // Match whole normalized words/phrases; never remove existing document tags.
-        private static string NormalizeTagText(string text)
-        {
-            return Regex.Replace((text ?? "").ToLowerInvariant(), @"[^\p{L}\p{Nd}]+", " ").Trim();
-        }
-
         private static void ApplyResearchTags(WebLibraryDetail library, PDFDocument document)
         {
             if (document.Deleted || !document.DocumentExists) return;
             var words = document.GetOCRText(1);
             if (words == null || words.Count == 0) return; // OCR still pending
             string firstPage = String.Join(" ", words.Select(w => w.Text));
-            string keywords = document.BibTexItem?["keywords"] ?? "";
-            // First-page author keywords; deliberately reject sections with no clear terminator.
-            var section = Regex.Match(firstPage,
-                @"(?i)\b(?:key\s*words?|kulcsszavak)\s*[:\-–]\s*(.{3,400}?)(?=\s+(?:jel\s+(?:codes?|classification)|abstract|introduction|bevezetés|1\s*\.\s+introduction)\b|$)");
-            if (section.Success) keywords += ";" + section.Groups[1].Value;
-            var explicitTags = Regex.Split(keywords, @"[;,]")
-                .Select(x => x.Trim().TrimEnd('.'))
-                .Where(x => x.Length >= 3 && x.Length <= 80 && Regex.IsMatch(x, @"^[\p{L}\p{Nd}][\p{L}\p{Nd}\s\-–/()&]+$") &&
-                    x.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length <= 6)
-                .ToList();
-            var existing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var explicitTags = ResearchAutomationRules.ExtractKeywords(document.BibTexItem?["keywords"], firstPage);
+            var libraryTags = new List<string>();
             foreach (var paper in library.Xlibrary.PDFDocuments)
             {
-                if (paper.Deleted) continue;
-                foreach (string tag in TagTools.ConvertTagBundleToTags(paper.Tags))
-                {
-                    string key = NormalizeTagText(tag);
-                    if (key.Length >= 3 && !existing.ContainsKey(key)) existing.Add(key, tag.Trim());
-                }
+                if (!paper.Deleted) libraryTags.AddRange(TagTools.ConvertTagBundleToTags(paper.Tags));
             }
-            var already = new HashSet<string>(TagTools.ConvertTagBundleToTags(document.Tags)
-                .Select(NormalizeTagText), StringComparer.OrdinalIgnoreCase);
-            var proposed = new List<string>();
-            bool reuseOnly = ConfigurationManager.Instance.ConfigurationRecord.Metadata_ReuseOnlyExistingTags;
-            foreach (string tag in explicitTags)
-            {
-                string key = NormalizeTagText(tag);
-                if (key.Length < 3 || already.Contains(key)) continue;
-                if (existing.TryGetValue(key, out string canonical)) proposed.Add(canonical);
-                else if (!reuseOnly) proposed.Add(tag.ToLowerInvariant());
-                else continue;
-                already.Add(key);
-                if (proposed.Count >= 8) break;
-            }
-            string text = " " + NormalizeTagText((document.TitleCombined ?? "") + " " + (document.Abstract ?? "")) + " ";
-            // Prefer specific multiword labels rather than incidental one-word matches.
-            foreach (var pair in existing.OrderByDescending(x => x.Key.Length))
-            {
-                if (proposed.Count >= 8) break;
-                if (!pair.Key.Contains(" ") || already.Contains(pair.Key)) continue;
-                if (text.IndexOf(" " + pair.Key + " ", StringComparison.Ordinal) < 0) continue;
-                proposed.Add(pair.Value);
-                already.Add(pair.Key);
-            }
+            var proposed = ResearchAutomationRules.SuggestTags(document.TitleCombined, document.Abstract,
+                explicitTags, libraryTags, TagTools.ConvertTagBundleToTags(document.Tags),
+                ConfigurationManager.Instance.ConfigurationRecord.Metadata_ReuseOnlyExistingTags, 8);
             if (!ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutoKeywordTags || document.Deleted) return;
             if (proposed.Count > 0) document.AddTag(String.Join(";", proposed));
             document.AutoSuggested_ResearchTagsV1 = true;
