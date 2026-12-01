@@ -1,6 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Qiqqa.Common.TagManagement;
 using System.Threading;
 using Qiqqa.Common.Configuration;
 using Qiqqa.DocumentLibrary.WebLibraryStuff;
@@ -86,7 +89,7 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
                     stats.currentdocumentIndex++;
 
                     // there's nothing to infer from PDF when there's no PDF to process:
-                    if (!pdf_document.DocumentExists)
+                    if (!pdf_document.DocumentExists || pdf_document.Deleted)
                     {
                         continue;
                     }
@@ -94,6 +97,9 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
                     if (PDFMetadataInferenceFromPDFMetadata.NeedsProcessing(pdf_document))  needs_processing |= 0x01;
                     if (PDFMetadataInferenceFromOCR.NeedsProcessing(pdf_document))          needs_processing |= 0x02;
                     if (PDFMetadataInferenceFromBibTeXSearch.NeedsProcessing(pdf_document)) needs_processing |= 0x04;
+
+                    if (ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutoKeywordTags &&
+                        !pdf_document.AutoSuggested_ResearchTagsV1) needs_processing |= 0x08;
 
                     if (needs_processing != 0)
                     {
@@ -225,7 +231,7 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
                 Logging.Warn(ex, "Problem in PDFMetadataInferenceFromOCR.InferTitleFromOCR while processing document {0}", pdf_document.Fingerprint);
             }
 
-            // Try suggesting some bibtex from bibtexsearch.com
+            // Try suggesting BibTeX from opt-in research providers
             try
             {
                 PDFMetadataInferenceFromBibTeXSearch.InferBibTeX(pdf_document, false);
@@ -235,7 +241,77 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
                 Logging.Warn(ex, "Problem in PDFMetadataInferenceFromOCR.InferTitleFromOCR while processing document {0}", pdf_document.Fingerprint);
             }
 
+            if (ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutoKeywordTags &&
+                !pdf_document.AutoSuggested_ResearchTagsV1)
+            {
+                try { ApplyResearchTags(web_library_detail, pdf_document); }
+                catch (Exception ex) { Logging.Warn(ex, "Local keyword tagging failed for {0}", pdf_document.Fingerprint); }
+            }
+
             return true;
+        }
+
+        // Match whole normalized words/phrases; never remove existing document tags.
+        private static string NormalizeTagText(string text)
+        {
+            return Regex.Replace((text ?? "").ToLowerInvariant(), @"[^\p{L}\p{Nd}]+", " ").Trim();
+        }
+
+        private static void ApplyResearchTags(WebLibraryDetail library, PDFDocument document)
+        {
+            if (document.Deleted || !document.DocumentExists) return;
+            var words = document.GetOCRText(1);
+            if (words == null || words.Count == 0) return; // OCR still pending
+            string firstPage = String.Join(" ", words.Select(w => w.Text));
+            string keywords = document.BibTexItem?["keywords"] ?? "";
+            // First-page author keywords; deliberately reject sections with no clear terminator.
+            var section = Regex.Match(firstPage,
+                @"(?i)\b(?:key\s*words?|kulcsszavak)\s*[:\-–]\s*(.{3,400}?)(?=\s+(?:jel\s+(?:codes?|classification)|abstract|introduction|bevezetés|1\s*\.\s+introduction)\b|$)");
+            if (section.Success) keywords += ";" + section.Groups[1].Value;
+            var explicitTags = Regex.Split(keywords, @"[;,]")
+                .Select(x => x.Trim().TrimEnd('.'))
+                .Where(x => x.Length >= 3 && x.Length <= 80 && Regex.IsMatch(x, @"^[\p{L}\p{Nd}][\p{L}\p{Nd}\s\-–/()&]+$") &&
+                    x.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length <= 6)
+                .ToList();
+            var existing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var paper in library.Xlibrary.PDFDocuments)
+            {
+                if (paper.Deleted) continue;
+                foreach (string tag in TagTools.ConvertTagBundleToTags(paper.Tags))
+                {
+                    string key = NormalizeTagText(tag);
+                    if (key.Length >= 3 && !existing.ContainsKey(key)) existing.Add(key, tag.Trim());
+                }
+            }
+            var already = new HashSet<string>(TagTools.ConvertTagBundleToTags(document.Tags)
+                .Select(NormalizeTagText), StringComparer.OrdinalIgnoreCase);
+            var proposed = new List<string>();
+            bool reuseOnly = ConfigurationManager.Instance.ConfigurationRecord.Metadata_ReuseOnlyExistingTags;
+            foreach (string tag in explicitTags)
+            {
+                string key = NormalizeTagText(tag);
+                if (key.Length < 3 || already.Contains(key)) continue;
+                if (existing.TryGetValue(key, out string canonical)) proposed.Add(canonical);
+                else if (!reuseOnly) proposed.Add(tag.ToLowerInvariant());
+                else continue;
+                already.Add(key);
+                if (proposed.Count >= 8) break;
+            }
+            string text = " " + NormalizeTagText((document.TitleCombined ?? "") + " " + (document.Abstract ?? "")) + " ";
+            // Prefer specific multiword labels rather than incidental one-word matches.
+            foreach (var pair in existing.OrderByDescending(x => x.Key.Length))
+            {
+                if (proposed.Count >= 8) break;
+                if (!pair.Key.Contains(" ") || already.Contains(pair.Key)) continue;
+                if (text.IndexOf(" " + pair.Key + " ", StringComparison.Ordinal) < 0) continue;
+                proposed.Add(pair.Value);
+                already.Add(pair.Key);
+            }
+            if (!ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutoKeywordTags || document.Deleted) return;
+            if (proposed.Count > 0) document.AddTag(String.Join(";", proposed));
+            document.AutoSuggested_ResearchTagsV1 = true;
+            document.Bindable.NotifyPropertyChanged(nameof(document.AutoSuggested_ResearchTagsV1));
+            document.QueueToStorage();
         }
     }
 }
