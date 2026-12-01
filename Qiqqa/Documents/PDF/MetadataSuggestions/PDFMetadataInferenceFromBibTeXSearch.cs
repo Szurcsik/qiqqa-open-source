@@ -119,13 +119,14 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                     }
                     );
 
+                    if (!ConfigurationManager.Instance.ConfigurationRecord.Metadata_UseResearchProviders || pdf_document.Deleted) return false;
                     if (!String.IsNullOrEmpty(pdf_document.BibTex)) return false;
                     pdf_document.BibTex = bibtex_choices[0];
                     pdf_document.AutoSuggested_ResearchMetadataV1 = true;
                     pdf_document.Bindable.NotifyPropertyChanged(nameof(pdf_document.AutoSuggested_ResearchMetadataV1));
                     pdf_document.Bindable.NotifyPropertyChanged(nameof(pdf_document.BibTex));
 
-                    FeatureTrackingManager.Instance.UseFeature(Features.BibTeX_BibTeXSearchMatch);
+                    pdf_document.QueueToStorage();
 
                     return true;
                 }
@@ -140,10 +141,11 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
         // Serialize requests and back off on temporary provider failures.
         private static readonly object CrossrefLock = new object();
         private static DateTime nextRequestUtc = DateTime.MinValue;
+        private static DateTime retryAfterUtc = DateTime.MinValue;
 
         private static bool MustBackoff()
         {
-            lock (CrossrefLock) return DateTime.UtcNow < nextRequestUtc;
+            lock (CrossrefLock) return DateTime.UtcNow < retryAfterUtc;
         }
 
         private static string DownloadCrossref(string url, string accept, string bearer = null)
@@ -151,7 +153,11 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.UserAgent = "Qiqqa-Crossref/1.0 (https://github.com/Szurcsik/qiqqa-open-source)";
             request.Accept = accept;
-            if (!String.IsNullOrWhiteSpace(bearer)) request.Headers[HttpRequestHeader.Authorization] = "Bearer " + bearer;
+            if (!String.IsNullOrWhiteSpace(bearer))
+            {
+                request.AllowAutoRedirect = false;
+                request.Headers[HttpRequestHeader.Authorization] = "Bearer " + bearer;
+            }
             request.Timeout = 15000;
             request.ReadWriteTimeout = 15000;
             using (var response = (HttpWebResponse)request.GetResponse())
@@ -162,8 +168,17 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
         private static string NormalizeTitle(string title)
         {
             var sb = new StringBuilder();
+            bool gap = false;
             foreach (char ch in WebUtility.HtmlDecode(title ?? "").Normalize(NormalizationForm.FormKC))
-                if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch));
+            {
+                if (char.IsLetterOrDigit(ch))
+                {
+                    if (gap && sb.Length > 0) sb.Append(' ');
+                    sb.Append(char.ToLowerInvariant(ch));
+                    gap = false;
+                }
+                else gap = true;
+            }
             return sb.ToString();
         }
 
@@ -172,7 +187,9 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
         {
             lock (CrossrefLock)
             {
-                if (DateTime.UtcNow < nextRequestUtc) return null;
+                if (DateTime.UtcNow < retryAfterUtc) return null;
+                TimeSpan wait = nextRequestUtc - DateTime.UtcNow;
+                if (wait > TimeSpan.Zero) System.Threading.Thread.Sleep(wait);
                 try
                 {
                     string url = "https://api.crossref.org/works?rows=5&query.bibliographic=" + Uri.EscapeDataString(title);
@@ -204,7 +221,7 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                         string apiKey = Environment.GetEnvironmentVariable("OPENALEX_API_KEY");
                         if (String.IsNullOrWhiteSpace(apiKey))
                         {
-                            nextRequestUtc = DateTime.UtcNow.AddMinutes(2);
+                            retryAfterUtc = DateTime.UtcNow.AddMinutes(2);
                             return null;
                         }
                         System.Threading.Thread.Sleep(1100);
@@ -216,7 +233,7 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                 }
                 catch (Exception ex)
                 {
-                    nextRequestUtc = DateTime.UtcNow.AddMinutes(2);
+                    retryAfterUtc = DateTime.UtcNow.AddMinutes(2);
                     Logging.Warn(ex, "Crossref metadata lookup failed; temporarily backing off.");
                     return null;
                 }
@@ -229,6 +246,7 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
         }
         private static string SearchOpenAlex(string title, string apiKey)
         {
+            if (NormalizeTitle(title).Length < 20) return null;
             string url = "https://api.openalex.org/works?per_page=5&search=" + Uri.EscapeDataString(title);
             var results = JObject.Parse(DownloadCrossref(url, "application/json", apiKey))["results"] as JArray;
             if (results == null) return null;
