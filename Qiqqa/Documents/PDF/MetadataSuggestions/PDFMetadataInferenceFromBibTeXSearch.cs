@@ -28,17 +28,14 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
 
         internal static bool NeedsProcessing(PDFDocument pdf_document)
         {
-            // Don't allow info to be sent if they have turned off feedback
-            if (!ConfigurationManager.Instance.ConfigurationRecord.Feedback_UtilisationInfo)
-            {
-                return false;
-            }
+            if (!ConfigurationManager.Instance.ConfigurationRecord.Metadata_UseResearchProviders) return false;
+            if (pdf_document.Deleted) return false;
 
-            // Don't allow if there has been a recent problem connecting to bibtexsearch
+            // Respect provider backoff
             if (MustBackoff()) return false;
             if (!pdf_document.DocumentExists) return false;
             if (!String.IsNullOrEmpty(pdf_document.BibTex)) return false;
-            if (pdf_document.AutoSuggested_BibTeXSearch) return false;
+            if (pdf_document.AutoSuggested_ResearchMetadataV1) return false;
             if (!ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutomaticallyAssociateBibTeX) return false;
 
             Logging.Info("{0} requires PDFMetadataInferenceFromBibTeXSearch", pdf_document.Fingerprint);
@@ -50,7 +47,9 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
             if (MustBackoff() && !manual_override) return false;
             if (!pdf_document.DocumentExists) return false;
             if (!String.IsNullOrEmpty(pdf_document.BibTex)) return false;
-            if (pdf_document.AutoSuggested_BibTeXSearch && !manual_override) return false;
+            if (pdf_document.AutoSuggested_ResearchMetadataV1 && !manual_override) return false;
+            if (!ConfigurationManager.Instance.ConfigurationRecord.Metadata_UseResearchProviders) return false;
+            if (pdf_document.Deleted || pdf_document.GetOCRText(1) == null) return false;
             if (!ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutomaticallyAssociateBibTeX && !manual_override) return false;
 
 
@@ -70,8 +69,6 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
             string json = DoSearch(title);
             if (null != json)
             {
-                pdf_document.AutoSuggested_BibTeXSearch = true;
-                pdf_document.Bindable.NotifyPropertyChanged(nameof(pdf_document.AutoSuggested_BibTeXSearch));
                 object o = JsonConvert.DeserializeObject(json);
                 JArray ja = (JArray)o;
 
@@ -86,12 +83,14 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
 
                     // Does the bibtex match sufficiently? Empty bibtex will be handled accordingly: no fit/match
                     PDFSearchResultSet search_result_set;
+                    if (bibtex_item == null || bibtex_item.Exceptions.Count != 0) continue;
                     if (!BibTeXGoodnessOfFitEstimator.DoesBibTeXMatchDocument(bibtex_item, pdf_document, out search_result_set)) continue;
 
                     // Does the title match sufficiently to the bibtex
                     {
                         string title_string = BibTexTools.GetTitle(bibtex_item);
-                        string title_string_tolower = title_string.Trim().ToLower();
+                        if (String.IsNullOrWhiteSpace(title_string)) continue;
+                        string title_string_tolower = title_string.Trim().ToLowerInvariant();
                         string title_tolower = title.Trim().ToLower();
                         double similarity = StringTools.LewensteinSimilarity(title_tolower, title_string_tolower);
                         if (0.75 > similarity) continue;
@@ -122,12 +121,17 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
 
                     if (!String.IsNullOrEmpty(pdf_document.BibTex)) return false;
                     pdf_document.BibTex = bibtex_choices[0];
+                    pdf_document.AutoSuggested_ResearchMetadataV1 = true;
+                    pdf_document.Bindable.NotifyPropertyChanged(nameof(pdf_document.AutoSuggested_ResearchMetadataV1));
                     pdf_document.Bindable.NotifyPropertyChanged(nameof(pdf_document.BibTex));
 
                     FeatureTrackingManager.Instance.UseFeature(Features.BibTeX_BibTeXSearchMatch);
 
                     return true;
                 }
+                // A completed lookup without a safe match remains for manual review.
+                pdf_document.AutoSuggested_ResearchMetadataV1 = true;
+                pdf_document.Bindable.NotifyPropertyChanged(nameof(pdf_document.AutoSuggested_ResearchMetadataV1));
             }
 
             return false;
@@ -142,11 +146,12 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
             lock (CrossrefLock) return DateTime.UtcNow < nextRequestUtc;
         }
 
-        private static string DownloadCrossref(string url, string accept)
+        private static string DownloadCrossref(string url, string accept, string bearer = null)
         {
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.UserAgent = "Qiqqa-Crossref/1.0 (https://github.com/Szurcsik/qiqqa-open-source)";
             request.Accept = accept;
+            if (!String.IsNullOrWhiteSpace(bearer)) request.Headers[HttpRequestHeader.Authorization] = "Bearer " + bearer;
             request.Timeout = 15000;
             request.ReadWriteTimeout = 15000;
             using (var response = (HttpWebResponse)request.GetResponse())
@@ -190,7 +195,20 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                     {
                         System.Threading.Thread.Sleep(1100);
                         string bibtex = DownloadCrossref("https://api.crossref.org/works/" +
-                            Uri.EscapeDataString(matches[0]) + "/transform/application/x-bibtex", "application/x-bibtex");
+                            Uri.EscapeDataString(matches[0]) + "/transform", "application/x-bibtex");
+                        if (!String.IsNullOrWhiteSpace(bibtex))
+                            result.Add(new JObject { ["_source"] = new JObject { ["bibtex"] = bibtex } });
+                    }
+                    if (matches.Count == 0 && ConfigurationManager.Instance.ConfigurationRecord.Metadata_OpenAlexFallback)
+                    {
+                        string apiKey = Environment.GetEnvironmentVariable("OPENALEX_API_KEY");
+                        if (String.IsNullOrWhiteSpace(apiKey))
+                        {
+                            nextRequestUtc = DateTime.UtcNow.AddMinutes(2);
+                            return null;
+                        }
+                        System.Threading.Thread.Sleep(1100);
+                        string bibtex = SearchOpenAlex(title, apiKey);
                         if (!String.IsNullOrWhiteSpace(bibtex))
                             result.Add(new JObject { ["_source"] = new JObject { ["bibtex"] = bibtex } });
                     }
@@ -208,6 +226,48 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                     if (nextRequestUtc < minimum) nextRequestUtc = minimum;
                 }
             }
+        }
+        private static string SearchOpenAlex(string title, string apiKey)
+        {
+            string url = "https://api.openalex.org/works?per_page=5&search=" + Uri.EscapeDataString(title);
+            var results = JObject.Parse(DownloadCrossref(url, "application/json", apiKey))["results"] as JArray;
+            if (results == null) return null;
+            var exact = new List<JToken>();
+            foreach (var work in results)
+                if (NormalizeTitle((string)work["title"]) == NormalizeTitle(title)) exact.Add(work);
+            if (exact.Count != 1) return null;
+            var match = exact[0];
+            // Use structured OpenAlex fields rather than guessing a citation.
+            string type = (string)match["type"];
+            if (type != "article" && type != "book" && type != "book-chapter") return null;
+            var authors = new List<string>();
+            foreach (var authorship in (match["authorships"] as JArray ?? new JArray()))
+            {
+                string name = (string)authorship["author"]?["display_name"];
+                if (!String.IsNullOrWhiteSpace(name)) authors.Add(name);
+            }
+            string year = (string)match["publication_year"];
+            if (authors.Count == 0 || String.IsNullOrWhiteSpace(year)) return null;
+            string id = (string)match["id"];
+            if (String.IsNullOrWhiteSpace(id)) return null;
+            var item = new BibTexItem { Type = type == "article" ? "article" : type == "book" ? "book" : "incollection", Key = "OpenAlex" + id.Substring(id.LastIndexOf('/') + 1) };
+            item["title"] = (string)match["title"];
+            item["author"] = String.Join(" and ", authors);
+            item["year"] = year;
+            string venue = (string)match["primary_location"]?["source"]?["display_name"];
+            if (type == "article") item.SetIfHasValue("journal", venue);
+            if (type == "book-chapter") item.SetIfHasValue("booktitle", venue);
+            string doi = (string)match["doi"];
+            if (!String.IsNullOrWhiteSpace(doi) && doi.StartsWith("https://doi.org/", StringComparison.OrdinalIgnoreCase))
+                item["doi"] = doi.Substring("https://doi.org/".Length);
+            var biblio = match["biblio"];
+            item.SetIfHasValue("volume", (string)biblio?["volume"]);
+            item.SetIfHasValue("number", (string)biblio?["issue"]);
+            string first = (string)biblio?["first_page"];
+            string last = (string)biblio?["last_page"];
+            if (!String.IsNullOrWhiteSpace(first)) item["pages"] = String.IsNullOrWhiteSpace(last) || first == last ? first : first + "--" + last;
+            item["url"] = id;
+            return item.ToBibTex();
         }
     }
 }
