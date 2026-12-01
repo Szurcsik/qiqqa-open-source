@@ -604,6 +604,7 @@
       <DependentUpon>OnlineDatabaseLookupControl.xaml</DependentUpon>
     </Compile>
     <Compile Include="Documents\PDF\MetadataSuggestions\BibTeXGoodnessOfFitEstimator.cs" />
+    <Compile Include="Documents\PDF\MetadataSuggestions\ResearchAutomationRules.cs" />
     <Compile Include="Documents\PDF\MetadataSuggestions\BibTeXSearchServerManager.cs" />
     <Compile Include="Documents\PDF\MetadataSuggestions\PDFMetadataInferenceFromBibTeXSearch.cs" />
     <Compile Include="Documents\PDF\MetadataSuggestions\PDFMetadataInferenceFromPDFMetadata.cs" />
