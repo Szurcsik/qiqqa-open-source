@@ -165,23 +165,6 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                 return reader.ReadToEnd();
         }
 
-        private static string NormalizeTitle(string title)
-        {
-            var sb = new StringBuilder();
-            bool gap = false;
-            foreach (char ch in WebUtility.HtmlDecode(title ?? "").Normalize(NormalizationForm.FormKC))
-            {
-                if (char.IsLetterOrDigit(ch))
-                {
-                    if (gap && sb.Length > 0) sb.Append(' ');
-                    sb.Append(char.ToLowerInvariant(ch));
-                    gap = false;
-                }
-                else gap = true;
-            }
-            return sb.ToString();
-        }
-
         // Return the legacy result shape so existing PDF author verification remains active.
         private static string DoSearch(string title)
         {
@@ -195,14 +178,14 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                     string url = "https://api.crossref.org/works?rows=5&query.bibliographic=" + Uri.EscapeDataString(title);
                     var items = JObject.Parse(DownloadCrossref(url, "application/json"))["message"]?["items"] as JArray;
                     var matches = new List<string>();
-                    string normalized = NormalizeTitle(title);
+                    string normalized = ResearchAutomationRules.NormalizeTitle(title);
                     if (items != null && normalized.Length >= 20)
                     {
                         foreach (var item in items)
                         {
                             string candidate = (string)(item["title"] as JArray)?.First;
                             string doi = (string)item["DOI"];
-                            if (String.IsNullOrWhiteSpace(doi) || NormalizeTitle(candidate) != normalized) continue;
+                            if (String.IsNullOrWhiteSpace(doi) || ResearchAutomationRules.NormalizeTitle(candidate) != normalized) continue;
                             if (!matches.Contains(doi)) matches.Add(doi);
                         }
                     }
@@ -246,15 +229,15 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
         }
         private static string SearchOpenAlex(string title, string apiKey)
         {
-            if (NormalizeTitle(title).Length < 20) return null;
+            if (ResearchAutomationRules.NormalizeTitle(title).Length < 20) return null;
             string url = "https://api.openalex.org/works?per_page=5&search=" + Uri.EscapeDataString(title);
             var results = JObject.Parse(DownloadCrossref(url, "application/json", apiKey))["results"] as JArray;
             if (results == null) return null;
-            var exact = new List<JToken>();
-            foreach (var work in results)
-                if (NormalizeTitle((string)work["title"]) == NormalizeTitle(title)) exact.Add(work);
-            if (exact.Count != 1) return null;
-            var match = exact[0];
+            var titles = new List<string>();
+            foreach (var work in results) titles.Add((string)work["title"]);
+            int matchIndex = ResearchAutomationRules.UniqueTitleIndex(title, titles);
+            if (matchIndex < 0) return null;
+            var match = results[matchIndex];
             // Use structured OpenAlex fields rather than guessing a citation.
             string type = (string)match["type"];
             if (type != "article" && type != "book" && type != "book-chapter") return null;
