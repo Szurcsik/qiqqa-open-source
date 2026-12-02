@@ -45,7 +45,111 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          submodules: recursive
+          submodules: false
+      - name: Initialize pinned source dependencies without recursive test trees
+        shell: pwsh
+        run: |
+          git config --global url.https://github.com/.insteadOf git@github.com:
+          if ($LASTEXITCODE -ne 0) { throw 'Git URL configuration failed' }
+          git -c submodule.recurse=false submodule update --init --jobs 4
+          if ($LASTEXITCODE -ne 0) { throw 'Qiqqa direct submodule checkout failed' }
+          # Read paths from the pinned MuPDF revision, not upstream HEAD.
+          $entries = git -C MuPDF config -f .gitmodules --get-regexp '^submodule\..*\.path      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: microsoft/setup-msbuild@v2
+      - name: Install native build and packaging prerequisites
+        shell: pwsh
+        run: |
+          choco install nasm innosetup -y --no-progress
+          if ($LASTEXITCODE -notin 0,1641,3010) { throw 'Dependency installation failed' }
+          $nasm = Get-ChildItem 'C:\Program Files\NASM','C:\Program Files (x86)\NASM',"$env:ChocolateyInstall\lib\nasm" -Filter nasm.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nasm) { throw 'NASM executable not found' }
+          $env:NASMPATH = $nasm.DirectoryName
+          $vsnasm = Join-Path $env:RUNNER_TEMP 'VSNASM'
+          git clone https://github.com/ShiftMediaProject/VSNASM.git $vsnasm
+          if ($LASTEXITCODE -ne 0) { throw 'VSNASM checkout failed' }
+          git -C $vsnasm checkout 17e29635060397a4a4a6bee578fd3ba089939e88
+          if ($LASTEXITCODE -ne 0) { throw 'VSNASM pinned revision unavailable' }
+          $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
+          if (-not $vs) { throw 'Visual Studio installation unavailable' }
+          $cmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          Push-Location $vsnasm
+          try {
+            cmd.exe /c "call ""$cmd"" -arch=x86 && call install_script.bat"
+            if ($LASTEXITCODE -ne 0) { throw 'VSNASM installation failed' }
+          } finally { Pop-Location }
+      - name: Build pinned MuPDF native tools
+        shell: pwsh
+        run: |
+          msbuild MuPDF/platform/win32/mupdf.sln /t:mutool /m /p:Configuration=Release /p:Platform=x86
+          if ($LASTEXITCODE -ne 0) { throw 'Native MuPDF build failed' }
+      - name: Build Qiqqa and generate unsigned preview installer
+        shell: pwsh
+        run: ./Qiqqa.Build/Build-ResearchPreview.ps1
+      - name: Upload preview installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: qiqqa-research-intelligence-preview-windows
+          path: |
+            artifacts/research-preview/QiqqaResearchIntelligence-preview.exe
+            artifacts/research-preview/QiqqaResearchIntelligence-preview.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate pinned MuPDF dependencies' }
+          $paths = @($entries | ForEach-Object { ($_ -split '\s+', 2)[1] } | Where-Object {
+            $_ -like 'thirdparty/*' -and $_ -notmatch '^thirdparty/(tesstrain|tessdoc|tessdata_contrib|tesseract_docs|tessdata_fast|tessdata_best|tesseract_langdata|langdata_LSTM|tesseract_ocr_test|tesseract_api_docs)      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: microsoft/setup-msbuild@v2
+      - name: Install native build and packaging prerequisites
+        shell: pwsh
+        run: |
+          choco install nasm innosetup -y --no-progress
+          if ($LASTEXITCODE -notin 0,1641,3010) { throw 'Dependency installation failed' }
+          $nasm = Get-ChildItem 'C:\Program Files\NASM','C:\Program Files (x86)\NASM',"$env:ChocolateyInstall\lib\nasm" -Filter nasm.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nasm) { throw 'NASM executable not found' }
+          $env:NASMPATH = $nasm.DirectoryName
+          $vsnasm = Join-Path $env:RUNNER_TEMP 'VSNASM'
+          git clone https://github.com/ShiftMediaProject/VSNASM.git $vsnasm
+          if ($LASTEXITCODE -ne 0) { throw 'VSNASM checkout failed' }
+          git -C $vsnasm checkout 17e29635060397a4a4a6bee578fd3ba089939e88
+          if ($LASTEXITCODE -ne 0) { throw 'VSNASM pinned revision unavailable' }
+          $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
+          if (-not $vs) { throw 'Visual Studio installation unavailable' }
+          $cmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          Push-Location $vsnasm
+          try {
+            cmd.exe /c "call ""$cmd"" -arch=x86 && call install_script.bat"
+            if ($LASTEXITCODE -ne 0) { throw 'VSNASM installation failed' }
+          } finally { Pop-Location }
+      - name: Build pinned MuPDF native tools
+        shell: pwsh
+        run: |
+          msbuild MuPDF/platform/win32/mupdf.sln /t:mutool /m /p:Configuration=Release /p:Platform=x86
+          if ($LASTEXITCODE -ne 0) { throw 'Native MuPDF build failed' }
+      - name: Build Qiqqa and generate unsigned preview installer
+        shell: pwsh
+        run: ./Qiqqa.Build/Build-ResearchPreview.ps1
+      - name: Upload preview installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: qiqqa-research-intelligence-preview-windows
+          path: |
+            artifacts/research-preview/QiqqaResearchIntelligence-preview.exe
+            artifacts/research-preview/QiqqaResearchIntelligence-preview.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+          })
+          if ($paths.Count -eq 0) { throw 'No MuPDF dependencies identified' }
+          Write-Host "Initializing direct MuPDF dependencies: $($paths -join ', ')"
+          git -C MuPDF -c submodule.recurse=false submodule update --init --jobs 4 -- @paths
+          if ($LASTEXITCODE -ne 0) { throw 'MuPDF direct dependency checkout failed' }
+          git -C MuPDF submodule status
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
