@@ -18,12 +18,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Official Qiqqa v83 prerelease whose installer ships the Qiqqa-specific MuPDF fork
-  # (mutool.exe with the `metadump` command used by Utilities/PDF/MuPDF/MuPDFRenderer.cs).
-  PREBUILT_MUPDF_REPO: GerHobbelt/qiqqa-open-source
-  PREBUILT_MUPDF_TAG: v83.0.7656.6401
-  # Optional: set to the SHA256 printed by a successful run to pin the downloaded installer.
-  PREBUILT_MUPDF_SHA256: '31546998619B95C1620DA5B9F52FD08085DEF900BCA6358435EA31CD03F07AFF'
+  # Official Artifex MuPDF Windows release used for <app>\MuPDF\mutool.exe (see Qiqqa.Build/Get-MuPDFTools.ps1).
+  MUPDF_VERSION: '1.28.0'
 
 jobs:
   offline-rules:
@@ -88,16 +84,14 @@ jobs:
       - name: Install packaging prerequisites
         shell: pwsh
         run: |
-          choco install innosetup innoextract -y --no-progress
+          choco install innosetup -y --no-progress
           if ($LASTEXITCODE -notin 0,1641,3010) { throw 'Dependency installation failed' }
-      - name: Fetch prebuilt Qiqqa MuPDF fork binaries
+      - name: Prepare MuPDF tools (stock mutool + metadump script)
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./Qiqqa.Build/Get-PrebuiltMuPDF.ps1 -Repository $env:PREBUILT_MUPDF_REPO -Tag $env:PREBUILT_MUPDF_TAG -ExpectedSha256 $env:PREBUILT_MUPDF_SHA256 -Destination "$env:RUNNER_TEMP/mupdf-prebuilt"
+        run: ./Qiqqa.Build/Get-MuPDFTools.ps1 -Version $env:MUPDF_VERSION -Destination "$env:RUNNER_TEMP/mupdf-tools" -TestPdf 'TestData/data/fixtures/PDF/keyboard-shortcuts-windows.pdf'
       - name: Build Qiqqa and generate unsigned preview installer
         shell: pwsh
-        run: ./Qiqqa.Build/Build-ResearchPreview.ps1 -NativeBinDir "$env:RUNNER_TEMP/mupdf-prebuilt"
+        run: ./Qiqqa.Build/Build-ResearchPreview.ps1 -NativeBinDir "$env:RUNNER_TEMP/mupdf-tools"
       - name: Installation smoke test
         shell: pwsh
         run: ./Qiqqa.Build/Test-ResearchPreviewInstall.ps1 -Installer artifacts/research-preview/QiqqaResearchIntelligence-preview.exe -TestPdf 'TestData/data/fixtures/PDF/keyboard-shortcuts-windows.pdf'

@@ -15,14 +15,14 @@ try {
     $expectedNative = Join-Path $root 'MuPDF/platform/win32/bin/Release-Unicode-32bit-x86'
     if ($NativeBinDir) {
         $resolvedNative = (Resolve-Path $NativeBinDir).Path
-        if (-not (Test-Path (Join-Path $resolvedNative 'mutool.exe'))) { throw 'NativeBinDir must contain the compatible fork build of mutool.exe.' }
+        if (-not (Test-Path (Join-Path $resolvedNative 'mutool.exe'))) { throw 'NativeBinDir must contain mutool.exe.' }
         if ($resolvedNative -ne $expectedNative) {
             New-Item -ItemType Directory -Force $expectedNative | Out-Null
             Copy-Item (Join-Path $resolvedNative '*') $expectedNative -Recurse -Force
         }
     }
     if (-not (Test-Path (Join-Path $expectedNative 'mutool.exe'))) {
-        throw "Compatible x86 MuPDF mutool.exe is required at $expectedNative. Build the pinned MuPDF submodule first; the stock MuPDF binary may not implement Qiqqa extensions."
+        throw "MuPDF mutool.exe is required at $expectedNative. Pass -NativeBinDir (see Qiqqa.Build/Get-MuPDFTools.ps1) or build the pinned MuPDF submodule."
     }
     $solutionDir = $root + '/'
     foreach ($project in @('Qiqqa/Qiqqa.csproj','QiqqaOCR/QiqqaOCR.csproj','QiqqaVersionMigrator/QiqqaVersionMigrator.csproj')) {
@@ -45,7 +45,7 @@ try {
         }
     }
     New-Item -ItemType Directory -Force (Join-Path $stage 'MuPDF') | Out-Null
-    Get-ChildItem $expectedNative -File | Where-Object Extension -in '.dll','.exe' | Copy-Item -Destination (Join-Path $stage 'MuPDF') -Force
+    Get-ChildItem $expectedNative -File | Where-Object Extension -in '.dll','.exe','.js' | Copy-Item -Destination (Join-Path $stage 'MuPDF') -Force
     foreach ($required in @('Qiqqa.exe','QiqqaOCR.exe','MuPDF/mutool.exe','QiqqaVersionMigrator.exe')) {
         if (-not (Test-Path (Join-Path $stage $required))) { throw "Incomplete package: $required" }
     }

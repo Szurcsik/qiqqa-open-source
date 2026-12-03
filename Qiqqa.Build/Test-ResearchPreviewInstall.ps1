@@ -23,10 +23,16 @@ Write-Host 'Install: OK'
 
 # 2. MuPDF commands exactly as used by Utilities/PDF/MuPDF/MuPDFRenderer.cs
 $mutool = Join-Path $installDir 'MuPDF/mutool.exe'
-$json = & $mutool metadump -m 1 -o - $pdf 2> "$logs\metadump.stderr.txt" | Out-String
+$script = Join-Path $installDir 'MuPDF/qiqqa-metadump.js'
+if (Test-Path $script) {
+    $json = & $mutool run $script $pdf 2> "$logs\metadump.stderr.txt" | Out-String
+} else {
+    $json = & $mutool metadump -m 1 -o - $pdf 2> "$logs\metadump.stderr.txt" | Out-String
+}
 Set-Content "$logs\metadump.json" $json -Encoding utf8
-try { $null = $json | ConvertFrom-Json } catch { throw "mutool metadump did not produce valid JSON: $($_.Exception.Message)" }
-if ($json -notmatch '(?i)page') { throw 'mutool metadump output has no page information' }
+try { $null = $json | ConvertFrom-Json -ErrorAction Stop } catch { throw "mutool metadump did not produce valid JSON: $($_.Exception.Message)" }
+$info = ($json | ConvertFrom-Json)[0]
+if ($info.FailureMessage -or -not ($info.GlobalInfo.Pages -gt 0)) { throw 'metadump output has no page count' }
 Write-Host 'mutool metadump: OK'
 
 $png = Join-Path $logs 'page1.png'

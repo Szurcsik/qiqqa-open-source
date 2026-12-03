@@ -628,6 +628,14 @@ namespace Utilities.PDF.MuPDF
                 + " " + '"' + pdf_filename + '"'
                 );
 
+            // Stock MuPDF has no `metadump` command: when the bundled script is present, produce the same JSON via `mutool run`.
+            string metadump_script = Path.GetFullPath(Path.Combine(UnitTestDetector.StartupDirectoryForQiqqa, @"MuPDF/qiqqa-metadump.js"));
+            if (File.Exists(metadump_script))
+            {
+                process_parameters = $"run \"{metadump_script}\" \"{pdf_filename}\""
+                    + (String.IsNullOrEmpty(password) ? "" : " \"" + password + "\"");
+            }
+
             string exe = Path.GetFullPath(Path.Combine(UnitTestDetector.StartupDirectoryForQiqqa, @"MuPDF/mutool.exe"));
             if (!File.Exists(exe))
             {
