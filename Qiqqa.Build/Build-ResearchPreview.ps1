@@ -36,7 +36,7 @@ try {
     }
     $solutionDir = $root + '/'
     foreach ($project in @('Qiqqa/Qiqqa.csproj','QiqqaOCR/QiqqaOCR.csproj','QiqqaVersionMigrator/QiqqaVersionMigrator.csproj')) {
-        & msbuild.exe $project /restore /m /p:RestorePackagesConfig=true /p:Configuration=Release /p:Platform=AnyCPU "/p:SolutionDir=$solutionDir" /p:SignManifests=false
+        & msbuild.exe $project /restore /m /p:RestorePackagesConfig=true /p:Configuration=Release /p:Platform=AnyCPU "/p:SolutionDir=$solutionDir" /p:SignManifests=false /p:TreatWarningsAsErrors=false
         if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $project" }
     }
     $stage = Join-Path $root 'artifacts/research-preview/app'

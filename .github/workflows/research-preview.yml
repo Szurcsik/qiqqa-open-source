@@ -86,6 +86,17 @@ jobs:
         run: |
           choco install innosetup -y --no-progress
           if ($LASTEXITCODE -notin 0,1641,3010) { throw 'Dependency installation failed' }
+      - name: Adapt pinned third-party WPF projects to the installed .NET SDK
+        shell: pwsh
+        run: |
+          # Ookii.Dialogs.Wpf pins .NET SDK 6.0.x in global.json, and both projects use the retired
+          # Microsoft.NET.Sdk.WindowsDesktop SDK name; UseWPF/UseWindowsForms already select WPF support.
+          Remove-Item thirdparty/ookii-dialogs-wpf/global.json -ErrorAction SilentlyContinue
+          foreach ($file in @('thirdparty/WpfScreenHelper/src/WpfScreenHelper/WpfScreenHelper.csproj', 'thirdparty/ookii-dialogs-wpf/src/Ookii.Dialogs.Wpf/Ookii.Dialogs.Wpf.csproj')) {
+            $data = Get-Content $file -Raw
+            if ($data -notmatch 'Sdk="Microsoft\.NET\.Sdk\.WindowsDesktop"') { throw "Unexpected SDK reference in $file" }
+            Set-Content $file ($data -replace 'Sdk="Microsoft\.NET\.Sdk\.WindowsDesktop"', 'Sdk="Microsoft.NET.Sdk"') -Encoding utf8 -NoNewline
+          }
       - name: Prepare MuPDF tools (stock mutool + metadump script)
         shell: pwsh
         run: ./Qiqqa.Build/Get-MuPDFTools.ps1 -Version $env:MUPDF_VERSION -Destination "$env:RUNNER_TEMP/mupdf-tools" -TestPdf 'TestData/data/fixtures/PDF/keyboard-shortcuts-windows.pdf'
