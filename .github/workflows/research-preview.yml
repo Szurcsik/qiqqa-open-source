@@ -65,6 +65,17 @@ jobs:
           git -C MuPDF -c submodule.recurse=false submodule update --init --jobs 4 -- @paths
           if ($LASTEXITCODE -ne 0) { throw 'MuPDF direct dependency checkout failed' }
           git -C MuPDF submodule status
+          # The native projects reference libraries nested in owemdjee.
+          $nestedRoot = 'MuPDF/thirdparty/owemdjee'
+          $required = @('cryptopp','cpp-terminal','highway','libarchive','dirent','nanosvg','glfw','pthread-win32','sqlite-amalgamation','sqlite','plf_nanotimer','BLAKE3','fmt','libjpeg-turbo','zstd','libwebp','googletest','jpeg-xl','brotli','abseil-cpp','libparameters','libdiagnostics','libassert','libxml2','libexpat','htmlstreamparser','crow','asio','boost','libgif','lz4','OpenEXR','opencv','opencv_contrib','libeigen','QuickJS','libbf','uint128_t','tinyexpr','libzopfli','pango','unicode-icu','fontconfig','filesystem','spdlog','lib_nas_lockfile','pmt-png-tools','squash','config')
+          $nestedEntries = @(git -C $nestedRoot ls-files --stage)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate owemdjee gitlinks' }
+          $nestedPaths = @($nestedEntries | Where-Object { $_ -match '^160000 ' } | ForEach-Object { ($_ -split '\t', 2)[1] } | Where-Object { ($_ -split '/')[0] -in $required })
+          if ($nestedPaths.Count -eq 0) { throw 'No required owemdjee gitlinks found' }
+          Write-Host ('Initializing owemdjee libraries: ' + ($nestedPaths -join ', '))
+          git -C $nestedRoot -c submodule.recurse=false submodule update --init --jobs 4 -- @nestedPaths
+          if ($LASTEXITCODE -ne 0) { throw 'owemdjee dependency checkout failed' }
+          git -C $nestedRoot submodule status
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
