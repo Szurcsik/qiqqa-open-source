@@ -53,10 +53,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Git URL configuration failed' }
           git -c submodule.recurse=false submodule update --init --jobs 4
           if ($LASTEXITCODE -ne 0) { throw 'Qiqqa direct submodule checkout failed' }
-          $entries = @(git -C MuPDF config -f .gitmodules --get-regexp 'path$')
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate pinned MuPDF dependencies' }
+          # Use actual gitlinks in the pinned tree, not stale .gitmodules paths.
+          $entries = @(git -C MuPDF ls-files --stage)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate pinned MuPDF gitlinks' }
           $excluded = @('tesstrain','tessdoc','tessdata_contrib','tesseract_docs','tessdata_fast','tessdata_best','tesseract_langdata','langdata_LSTM','tesseract_ocr_test','tesseract_api_docs','tessconfigs','tessdata')
-          $paths = @($entries | ForEach-Object { ($_ -split '\s+', 2)[1] } | Where-Object {
+          $paths = @($entries | Where-Object { $_ -match '^160000 ' } | ForEach-Object { ($_ -split '\t', 2)[1] } | Where-Object {
             ($_ -like 'thirdparty/*') -and (($_ -split '/')[-1] -notin $excluded)
           })
           if ($paths.Count -eq 0) { throw 'No MuPDF dependencies identified' }
