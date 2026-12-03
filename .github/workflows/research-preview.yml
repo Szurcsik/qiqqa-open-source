@@ -67,7 +67,7 @@ jobs:
           git -C MuPDF submodule status
           # The native projects reference libraries nested in owemdjee.
           $nestedRoot = 'MuPDF/thirdparty/owemdjee'
-          $required = @('cryptopp','cpp-terminal','highway','libarchive','dirent','nanosvg','glfw','pthread-win32','sqlite-amalgamation','sqlite','plf_nanotimer','BLAKE3','fmt','libjpeg-turbo','zstd','libwebp','googletest','jpeg-xl','brotli','abseil-cpp','libparameters','libdiagnostics','libassert','libxml2','libexpat','htmlstreamparser','crow','asio','boost','libgif','lz4','OpenEXR','opencv','opencv_contrib','libeigen','QuickJS','libbf','uint128_t','tinyexpr','libzopfli','pango','unicode-icu','fontconfig','filesystem','spdlog','lib_nas_lockfile','pmt-png-tools','squash','config')
+          $required = @('cryptopp','cpp-terminal','highway','libarchive','dirent','nanosvg','glfw','pthread-win32','sqlite-amalgamation','sqlite','plf_nanotimer','BLAKE3','fmt','libjpeg-turbo','zstd','libwebp','googletest','jpeg-xl','brotli','abseil-cpp','libparameters','libdiagnostics','libassert','libxml2','libexpat','htmlstreamparser','crow','asio','boost','libgif','lz4','OpenEXR','opencv','opencv_contrib','libeigen','QuickJS','libbf','uint128_t','tinyexpr','libzopfli','pango','unicode-icu','fontconfig','filesystem','spdlog','lib_nas_lockfile','pmt-png-tools','squash','config','svg-charter')
           $nestedEntries = @(git -C $nestedRoot ls-files --stage)
           if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate owemdjee gitlinks' }
           $nestedPaths = @($nestedEntries | Where-Object { $_ -match '^160000 ' } | ForEach-Object { ($_ -split '\t', 2)[1] } | Where-Object { ($_ -split '/')[0] -in $required })
@@ -88,6 +88,8 @@ jobs:
           $nasm = Get-ChildItem 'C:\Program Files\NASM','C:\Program Files (x86)\NASM',"$env:ChocolateyInstall\lib\nasm" -Filter nasm.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $nasm) { throw 'NASM executable not found' }
           $env:NASMPATH = $nasm.DirectoryName
+          Add-Content $env:GITHUB_PATH $nasm.DirectoryName
+          Add-Content $env:GITHUB_ENV ('NASMPATH=' + $nasm.DirectoryName)
           $vsnasm = Join-Path $env:RUNNER_TEMP 'VSNASM'
           git clone https://github.com/ShiftMediaProject/VSNASM.git $vsnasm
           if ($LASTEXITCODE -ne 0) { throw 'VSNASM checkout failed' }
@@ -102,6 +104,26 @@ jobs:
             cmd.exe /c "call ""$cmd"" -arch=x86 && call install_script.bat"
             if ($LASTEXITCODE -ne 0) { throw 'VSNASM installation failed' }
           } finally { Pop-Location }
+      - name: Prepare pinned native projects for x86
+        shell: pwsh
+        run: |
+          $root = 'MuPDF/platform/win32'
+          foreach ($spec in @(@{File='cryptlib.vcxproj';Pattern='(cpuid64|x64dll|x64masm)\.asm$'},@{File='libBLAKE3.vcxproj';Pattern='x86-64_windows_msvc\.asm$'})) {
+            $file = Join-Path $root $spec.File
+            [xml]$xml = Get-Content $file -Raw
+            $nodes = @($xml.SelectNodes("//*[local-name()='MASM']") | Where-Object { $_.Include -match $spec.Pattern })
+            if ($nodes.Count -eq 0) { throw "Expected x64 assembly entries not found in $file" }
+            foreach ($node in $nodes) { [void]$node.ParentNode.RemoveChild($node) }
+            $xml.Save((Resolve-Path $file).Path)
+          }
+          $file = Join-Path $root 'libjpeg-xl.vcxproj'
+          $data = Get-Content $file -Raw
+          $data = $data.Replace('../../thirdparty/owemdjee/jpeg-xl/third_party/highway;', '../../thirdparty/owemdjee/highway;../../thirdparty/owemdjee/jpeg-xl/third_party/highway;')
+          Set-Content $file $data -Encoding utf8
+          $boost = 'MuPDF/thirdparty/owemdjee/boost'
+          git -C $boost -c submodule.recurse=false submodule update --init --jobs 4
+          if ($LASTEXITCODE -ne 0) { throw 'Boost library checkout failed' }
+          if (-not (Get-Command nasm.exe -ErrorAction SilentlyContinue)) { throw 'NASM missing from build PATH' }
       - name: Build pinned MuPDF native tools
         shell: pwsh
         run: |
