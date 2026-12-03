@@ -283,7 +283,8 @@ namespace Qiqqa.Documents.PDF.PDFControls.MetadataControls
                         }
 
                         // If we are feeling really racy, let the wizard button also move onto the next guy cos we are cooking on GAS
-                        if (ConfigurationManager.Instance.ConfigurationRecord.Metadata_UseBibTeXSnifferWizard)
+                        if (ConfigurationManager.Instance.ConfigurationRecord.Metadata_UseBibTeXSnifferWizard &&
+                            !ConfigurationManager.Instance.ConfigurationRecord.Metadata_UseResearchProviders)
                         {
                             if (!pdf_document.BibTex?.Contains(BibTeXActionComments.AUTO_GS) ?? false)
                             {
@@ -646,7 +647,10 @@ namespace Qiqqa.Documents.PDF.PDFControls.MetadataControls
 
         private void ButtonRedo_Click(object sender, RoutedEventArgs e)
         {
-            ReflectPDFDocument(null);
+            if (ConfigurationManager.Instance.ConfigurationRecord.Metadata_UseResearchProviders && pdf_document != null)
+                QueueResearchLookup(pdf_document, true);
+            else
+                ReflectPDFDocument(null);
         }
 
         private void ReflectPDFDocument(string search_terms)
@@ -727,12 +731,36 @@ namespace Qiqqa.Documents.PDF.PDFControls.MetadataControls
                     }
                 }
 
-                // Kick off the search
-                if (!String.IsNullOrEmpty(search_terms))
+                // API mode does not start Google Scholar automatically. Manual browser search remains available.
+                if (ConfigurationManager.Instance.ConfigurationRecord.Metadata_UseResearchProviders)
+                {
+                    if (String.IsNullOrEmpty(pdf_document.BibTex)) QueueResearchLookup(pdf_document, false);
+                }
+                else if (!String.IsNullOrEmpty(search_terms))
                 {
                     ObjWebBrowser.DoWebSearch(search_terms);
                 }
             }
+        }
+
+        private void QueueResearchLookup(PDFDocument document, bool retry)
+        {
+            if (document == null || !String.IsNullOrEmpty(document.BibTex)) return;
+            TxtProgress.Text += " API metadata lookup (if ready)";
+            SafeThreadPool.QueueUserWorkItem(() =>
+            {
+                try
+                {
+                    bool found = PDFMetadataInferenceFromBibTeXSearch.InferBibTeX(document, retry);
+                    WPFDoEvents.InvokeInUIThread(() =>
+                    {
+                        if (IsLoaded && pdf_document == document)
+                            TxtProgress.Text = found ? "API metadata matched. Review or choose Next." :
+                                "No automatic match yet. OCR, retry, or manual search may be needed.";
+                    });
+                }
+                catch (Exception ex) { Logging.Warn(ex, "Research provider lookup failed."); }
+            });
         }
 
         private void pdf_renderer_control_TextSelected(string selected_text)

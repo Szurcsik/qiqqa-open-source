@@ -729,6 +729,18 @@ namespace Qiqqa.Documents.PDF
             set => dictionary["AutoSuggested_OCRFrontPage"] = value;
         }
 
+        public bool AutoSuggested_ResearchMetadataV1
+        {
+            get => (dictionary["AutoSuggested_ResearchMetadataV1"] as bool?) ?? false;
+            set => dictionary["AutoSuggested_ResearchMetadataV1"] = value;
+        }
+
+        public bool AutoSuggested_ResearchTagsV1
+        {
+            get => (dictionary["AutoSuggested_ResearchTagsV1"] as bool?) ?? false;
+            set => dictionary["AutoSuggested_ResearchTagsV1"] = value;
+        }
+
         public bool AutoSuggested_BibTeXSearch
         {
             get => (dictionary["AutoSuggested_BibTeXSearch"] as bool?) ?? false;

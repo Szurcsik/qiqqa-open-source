@@ -194,6 +194,31 @@ namespace Qiqqa.Common.Configuration
             set => this["Metadata_AutomaticallyAssociateBibTeX"] = value;
         }
 
+        // Explicit opt-in: document titles are sent to public metadata providers.
+        public bool Metadata_UseResearchProviders
+        {
+            get => (this["Metadata_UseResearchProviders"] as bool?) ?? false;
+            set => this["Metadata_UseResearchProviders"] = value;
+        }
+
+        public bool Metadata_OpenAlexFallback
+        {
+            get => (this["Metadata_OpenAlexFallback"] as bool?) ?? false;
+            set => this["Metadata_OpenAlexFallback"] = value;
+        }
+
+        public bool Metadata_AutoKeywordTags
+        {
+            get => (this["Metadata_AutoKeywordTags"] as bool?) ?? false;
+            set => this["Metadata_AutoKeywordTags"] = value;
+        }
+
+        public bool Metadata_ReuseOnlyExistingTags
+        {
+            get => (this["Metadata_ReuseOnlyExistingTags"] as bool?) ?? true;
+            set => this["Metadata_ReuseOnlyExistingTags"] = value;
+        }
+
         public bool Metadata_UseBibTeXSnifferWizard
         {
             get => (this["Metadata_UseBibTeXSnifferWizard"] as bool?) ?? true;

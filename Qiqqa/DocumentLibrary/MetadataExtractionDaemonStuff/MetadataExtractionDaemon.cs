@@ -1,6 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Qiqqa.Common.TagManagement;
 using System.Threading;
 using Qiqqa.Common.Configuration;
 using Qiqqa.DocumentLibrary.WebLibraryStuff;
@@ -86,7 +89,7 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
                     stats.currentdocumentIndex++;
 
                     // there's nothing to infer from PDF when there's no PDF to process:
-                    if (!pdf_document.DocumentExists)
+                    if (!pdf_document.DocumentExists || pdf_document.Deleted)
                     {
                         continue;
                     }
@@ -94,6 +97,9 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
                     if (PDFMetadataInferenceFromPDFMetadata.NeedsProcessing(pdf_document))  needs_processing |= 0x01;
                     if (PDFMetadataInferenceFromOCR.NeedsProcessing(pdf_document))          needs_processing |= 0x02;
                     if (PDFMetadataInferenceFromBibTeXSearch.NeedsProcessing(pdf_document)) needs_processing |= 0x04;
+
+                    if (ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutoKeywordTags &&
+                        !pdf_document.AutoSuggested_ResearchTagsV1) needs_processing |= 0x08;
 
                     if (needs_processing != 0)
                     {
@@ -225,7 +231,7 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
                 Logging.Warn(ex, "Problem in PDFMetadataInferenceFromOCR.InferTitleFromOCR while processing document {0}", pdf_document.Fingerprint);
             }
 
-            // Try suggesting some bibtex from bibtexsearch.com
+            // Try suggesting BibTeX from opt-in research providers
             try
             {
                 PDFMetadataInferenceFromBibTeXSearch.InferBibTeX(pdf_document, false);
@@ -235,7 +241,36 @@ namespace Qiqqa.DocumentLibrary.MetadataExtractionDaemonStuff
                 Logging.Warn(ex, "Problem in PDFMetadataInferenceFromOCR.InferTitleFromOCR while processing document {0}", pdf_document.Fingerprint);
             }
 
+            if (ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutoKeywordTags &&
+                !pdf_document.AutoSuggested_ResearchTagsV1)
+            {
+                try { ApplyResearchTags(web_library_detail, pdf_document); }
+                catch (Exception ex) { Logging.Warn(ex, "Local keyword tagging failed for {0}", pdf_document.Fingerprint); }
+            }
+
             return true;
+        }
+
+        private static void ApplyResearchTags(WebLibraryDetail library, PDFDocument document)
+        {
+            if (document.Deleted || !document.DocumentExists) return;
+            var words = document.GetOCRText(1);
+            if (words == null || words.Count == 0) return; // OCR still pending
+            string firstPage = String.Join(" ", words.Select(w => w.Text));
+            var explicitTags = ResearchAutomationRules.ExtractKeywords(document.BibTexItem?["keywords"], firstPage);
+            var libraryTags = new List<string>();
+            foreach (var paper in library.Xlibrary.PDFDocuments)
+            {
+                if (!paper.Deleted) libraryTags.AddRange(TagTools.ConvertTagBundleToTags(paper.Tags));
+            }
+            var proposed = ResearchAutomationRules.SuggestTags(document.TitleCombined, document.Abstract,
+                explicitTags, libraryTags, TagTools.ConvertTagBundleToTags(document.Tags),
+                ConfigurationManager.Instance.ConfigurationRecord.Metadata_ReuseOnlyExistingTags, 8);
+            if (!ConfigurationManager.Instance.ConfigurationRecord.Metadata_AutoKeywordTags || document.Deleted) return;
+            if (proposed.Count > 0) document.AddTag(String.Join(";", proposed));
+            document.AutoSuggested_ResearchTagsV1 = true;
+            document.Bindable.NotifyPropertyChanged(nameof(document.AutoSuggested_ResearchTagsV1));
+            document.QueueToStorage();
         }
     }
 }
