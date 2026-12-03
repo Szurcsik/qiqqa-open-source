@@ -23,7 +23,7 @@ env:
   PREBUILT_MUPDF_REPO: GerHobbelt/qiqqa-open-source
   PREBUILT_MUPDF_TAG: v83.0.7656.6401
   # Optional: set to the SHA256 printed by a successful run to pin the downloaded installer.
-  PREBUILT_MUPDF_SHA256: ''
+  PREBUILT_MUPDF_SHA256: '31546998619B95C1620DA5B9F52FD08085DEF900BCA6358435EA31CD03F07AFF'
 
 jobs:
   offline-rules:

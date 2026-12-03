@@ -14,7 +14,7 @@ echo "== Crossref search"
 json=$(curl -fsS --max-time 30 -A "$UA" -H 'Accept: application/json' \
   "https://api.crossref.org/works?rows=5&query.bibliographic=$(enc "$TITLE")")
 matches=$(jq -r '.message.items[] | [.DOI, (.title[0] // "")] | @tsv' <<<"$json" |
-  while IFS=$'\t' read -r d t; do [ "$(printf '%s' "$t" | norm)" = "$want" ] && echo "${d,,}"; done | sort -u)
+  while IFS=$'\t' read -r d t; do if [ "$(printf '%s' "$t" | norm)" = "$want" ]; then echo "${d,,}"; fi; done | sort -u)
 echo "exact-title DOIs: ${matches:-<none>}"
 grep -qx "${DOI,,}" <<<"$matches" || { echo "FAIL: expected DOI $DOI not among exact-title matches"; exit 1; }
 [ "$(wc -l <<<"$matches")" -eq 1 ] || echo "WARN: title is ambiguous in Crossref; the app would leave it for manual review"

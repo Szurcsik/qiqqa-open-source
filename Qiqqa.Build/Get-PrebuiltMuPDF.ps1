@@ -30,7 +30,8 @@ if ($ExpectedSha256 -and ($hash -ne $ExpectedSha256.ToUpperInvariant())) {
 $extract = Join-Path $work 'extract'
 $mutool = $null
 if (Get-Command innoextract.exe -ErrorAction SilentlyContinue) {
-    & innoextract.exe --silent --extract --output-dir $extract $installer
+    & innoextract.exe --list $installer 2>&1 | Where-Object { $_ -match '\.(exe|dll)\b' } | Select-Object -First 80 | ForEach-Object { Write-Host "  [list] $_" }
+    & innoextract.exe --extract --output-dir $extract $installer 2>&1 | Select-Object -Last 5 | ForEach-Object { Write-Host "  [innoextract] $_" }
     if ($LASTEXITCODE -eq 0) {
         $mutool = Get-ChildItem $extract -Recurse -Filter mutool.exe -File -ErrorAction SilentlyContinue | Select-Object -First 1
     } else {
@@ -42,8 +43,16 @@ if (-not $mutool) {
     $p = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=$installDir", "/LOG=$work\install.log") -Wait -PassThru
     if ($p.ExitCode -ne 0) { Get-Content "$work\install.log" -ErrorAction SilentlyContinue | Select-Object -Last 40; throw "Silent install of $($asset.name) failed with exit code $($p.ExitCode)" }
     $mutool = Get-ChildItem $installDir -Recurse -Filter mutool.exe -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $mutool) {
+        Get-Content "$work\install.log" -ErrorAction SilentlyContinue | Select-String -Pattern 'Dest filename|Error|Exit' | Select-Object -First 60 | ForEach-Object { Write-Host "  [install.log] $_" }
+    }
 }
-if (-not $mutool) { throw "mutool.exe not found inside $($asset.name)" }
+if (-not $mutool) {
+    foreach ($dir in @($extract, (Join-Path $work 'install'))) {
+        if (Test-Path $dir) { Get-ChildItem $dir -Recurse -File -Include *.exe, *.dll | Select-Object -First 80 | ForEach-Object { Write-Host "  [file] $($_.FullName.Substring($dir.Length)) $($_.Length)" } }
+    }
+    throw "mutool.exe not found inside $($asset.name)"
+}
 
 New-Item -ItemType Directory -Force $Destination | Out-Null
 Get-ChildItem $mutool.DirectoryName -File | Where-Object Extension -in '.exe', '.dll' | Copy-Item -Destination $Destination -Force
