@@ -24,6 +24,16 @@ try {
     if (-not (Test-Path (Join-Path $expectedNative 'mutool.exe'))) {
         throw "MuPDF mutool.exe is required at $expectedNative. Pass -NativeBinDir (see Qiqqa.Build/Get-MuPDFTools.ps1) or build the pinned MuPDF submodule."
     }
+    # Utilities.csproj's PreBuildEvent runs Qiqqa.Build/patch_settings_file.js, which needs @gerhobbelt/nomnom.
+    # Install just that module outside the repo (the root package.json pulls in the whole docs toolchain).
+    if (-not (Test-Path (Join-Path $root 'node_modules/@gerhobbelt/nomnom'))) {
+        if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw 'Node.js/npm is required for the Utilities pre-build step.' }
+        $nodeTools = Join-Path ([IO.Path]::GetTempPath()) 'qiqqa-build-node-tools'
+        New-Item -ItemType Directory -Force $nodeTools | Out-Null
+        & npm install --prefix $nodeTools --no-save --no-package-lock --ignore-scripts --no-audit --no-fund '@gerhobbelt/nomnom@1.8.4-31'
+        if ($LASTEXITCODE -ne 0) { throw 'npm install of @gerhobbelt/nomnom failed.' }
+        $env:NODE_PATH = Join-Path $nodeTools 'node_modules'
+    }
     $solutionDir = $root + '/'
     foreach ($project in @('Qiqqa/Qiqqa.csproj','QiqqaOCR/QiqqaOCR.csproj','QiqqaVersionMigrator/QiqqaVersionMigrator.csproj')) {
         & msbuild.exe $project /restore /m /p:RestorePackagesConfig=true /p:Configuration=Release /p:Platform=AnyCPU "/p:SolutionDir=$solutionDir" /p:SignManifests=false

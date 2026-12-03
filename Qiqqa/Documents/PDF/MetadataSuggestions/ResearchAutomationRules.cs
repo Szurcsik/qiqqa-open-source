@@ -27,6 +27,18 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
             return sb.ToString();
         }
 
+        // Crossref ranks reviews and recommendations of a paper above the paper itself for title-only
+        // queries; adding the first author's surname and the year brings the original record back.
+        internal static string BuildBibliographicQuery(string title, string firstAuthorLastName, string year)
+        {
+            var parts = new List<string> { (title ?? "").Trim() };
+            string surname = (firstAuthorLastName ?? "").Trim();
+            if (surname.Length >= 2 && surname.Any(char.IsLetter) && !surname.StartsWith("(")) parts.Add(surname);
+            string y = (year ?? "").Trim();
+            if (Regex.IsMatch(y, @"^(1[5-9]|20)\d\d$")) parts.Add(y);
+            return String.Join(" ", parts);
+        }
+
         internal static int UniqueTitleIndex(string title, IEnumerable<string> titles)
         {
             string key = NormalizeTitle(title);

@@ -18,13 +18,13 @@ crossref_matches() { # $1 = query.bibliographic string; prints exact-title DOIs
   jq -r '.message.items[] | [.DOI, (.title[0] // "")] | @tsv' <<<"$json" |
     while IFS=$'\t' read -r d t; do if [ "$(printf '%s' "$t" | norm)" = "$want" ]; then echo "${d,,}"; fi; done | sort -u
 }
-echo "== Crossref search, title only (what the app sends today)"
+echo "== Crossref search, title only (old app query)"
 m_title=$(crossref_matches "$TITLE"); echo "exact-title DOIs: ${m_title:-<none>}"
 sleep 2
-echo "== Crossref search, title + first author + year"
+echo "== Crossref search, title + first author + year (current app query)"
 m_full=$(crossref_matches "$TITLE Harris 2020"); echo "exact-title DOIs: ${m_full:-<none>}"
 grep -qx "${DOI,,}" <<<"$m_title" || echo "WARN: title-only query misses $DOI"
-grep -qx "${DOI,,}" <<<"$m_title" || grep -qx "${DOI,,}" <<<"$m_full" || { echo "FAIL: $DOI not found by either query"; exit 1; }
+grep -qx "${DOI,,}" <<<"$m_full" || { echo "FAIL: the current app query does not find $DOI"; exit 1; }
 
 sleep 2
 echo "== Crossref BibTeX transform"

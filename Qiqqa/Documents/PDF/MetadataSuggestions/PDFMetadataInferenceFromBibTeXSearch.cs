@@ -14,6 +14,7 @@ using Utilities.BibTex;
 using Utilities.BibTex.Parsing;
 using Utilities.Files;
 using Utilities.Internet;
+using Utilities.Language;
 using Utilities.Strings;
 using Directory = Alphaleonis.Win32.Filesystem.Directory;
 using File = Alphaleonis.Win32.Filesystem.File;
@@ -65,8 +66,15 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
             // Unwanted automatic titles
             if (Constants.TITLE_UNKNOWN == title || pdf_document.DownloadLocation == title) return false;
 
-            // Get the search results!
-            string json = DoSearch(title);
+            // Get the search results! Title, first author surname and year form the bibliographic query.
+            string firstAuthor = null;
+            string authors = pdf_document.AuthorsCombined;
+            if (!String.IsNullOrWhiteSpace(authors) && Constants.UNKNOWN_AUTHORS != authors)
+            {
+                var names = NameTools.SplitAuthors(authors);
+                if (names.Count > 0) firstAuthor = names[0].last_name;
+            }
+            string json = DoSearch(title, ResearchAutomationRules.BuildBibliographicQuery(title, firstAuthor, pdf_document.YearCombined));
             if (null != json)
             {
                 object o = JsonConvert.DeserializeObject(json);
@@ -166,7 +174,7 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
         }
 
         // Return the legacy result shape so existing PDF author verification remains active.
-        private static string DoSearch(string title)
+        private static string DoSearch(string title, string bibliographicQuery)
         {
             lock (CrossrefLock)
             {
@@ -175,7 +183,7 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                 if (wait > TimeSpan.Zero) System.Threading.Thread.Sleep(wait);
                 try
                 {
-                    string url = "https://api.crossref.org/works?rows=20&query.bibliographic=" + Uri.EscapeDataString(title);
+                    string url = "https://api.crossref.org/works?rows=20&query.bibliographic=" + Uri.EscapeDataString(bibliographicQuery);
                     var items = JObject.Parse(DownloadCrossref(url, "application/json"))["message"]?["items"] as JArray;
                     var matches = new List<string>();
                     string normalized = ResearchAutomationRules.NormalizeTitle(title);

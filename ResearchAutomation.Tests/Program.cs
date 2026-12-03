@@ -32,4 +32,7 @@ Check(limited.Count == 2, "maximum tags");
 var boundary = ResearchAutomationRules.SuggestTags("Decentralization in municipalities", "", Array.Empty<string>(),
     new[] {"centralization"}, Array.Empty<string>(), true, 8);
 Check(boundary.Count == 0, "no substring false match");
+Check(ResearchAutomationRules.BuildBibliographicQuery("Array programming with NumPy", "Harris", "2020") == "Array programming with NumPy Harris 2020", "query with author and year");
+Check(ResearchAutomationRules.BuildBibliographicQuery("Array programming with NumPy", "(unknown authors)", "(unknown year)") == "Array programming with NumPy", "unknown author and year omitted");
+Check(ResearchAutomationRules.BuildBibliographicQuery(" Title words here ", null, "20201") == "Title words here", "invalid year omitted");
 Console.WriteLine("All research automation rule checks passed.");
