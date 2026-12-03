@@ -11,13 +11,21 @@ namespace Qiqqa.Documents.PDF.PDFControls.JumpToSectionStuff
 {
     internal class BuildPopupFromPDF
     {
+        private readonly JumpToSectionPopup popup;
+        private readonly PDFDocument pdf_document;
+
         internal BuildPopupFromPDF(JumpToSectionPopup popup, PDFDocument pdf_document)
         {
             this.popup = popup;
             this.pdf_document = pdf_document;
         }
 
-#if SYNCFUSION_ANTIQUE
+#if !SYNCFUSION_ANTIQUE
+        // Without the Syncfusion PDF reader there is no bookmark source here; the caller falls back to OCR-inferred sections.
+        static internal void BuildMenu(JumpToSectionPopup popup, PDFReadingControl pdf_reading_control)
+        {
+        }
+#else
         static internal void BuildMenu(JumpToSectionPopup popup, PDFReadingControl pdf_reading_control)
         {
             WPFDoEvents.AssertThisCodeIs_NOT_RunningInTheUIThread();
