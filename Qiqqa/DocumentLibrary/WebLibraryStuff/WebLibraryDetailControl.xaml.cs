@@ -897,6 +897,7 @@ namespace Qiqqa.DocumentLibrary.WebLibraryStuff
         {
             WPFDoEvents.AssertThisCodeIsRunningInTheUIThread();
         }
+#endif
 
         private void UpdateLibraryStatistics_Headers()
         {
