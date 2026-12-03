@@ -175,7 +175,7 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                 if (wait > TimeSpan.Zero) System.Threading.Thread.Sleep(wait);
                 try
                 {
-                    string url = "https://api.crossref.org/works?rows=5&query.bibliographic=" + Uri.EscapeDataString(title);
+                    string url = "https://api.crossref.org/works?rows=20&query.bibliographic=" + Uri.EscapeDataString(title);
                     var items = JObject.Parse(DownloadCrossref(url, "application/json"))["message"]?["items"] as JArray;
                     var matches = new List<string>();
                     string normalized = ResearchAutomationRules.NormalizeTitle(title);

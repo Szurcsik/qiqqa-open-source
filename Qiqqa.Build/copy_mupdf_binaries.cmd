@@ -50,3 +50,8 @@ robocopy . "%1\MuPDF" *.exe *.dll /XO /NP /XF mu-office-*.exe bin2coff.exe
 :skip_second_chance
 
 echo "### Copying done! ################################################"
+
+REM robocopy exit codes 0-7 mean success (1 = files copied); `echo` does not reset ERRORLEVEL,
+REM so without this MSBuild treats a successful copy as a failed PreBuildEvent.
+IF %ERRORLEVEL% GEQ 8 exit /b 1
+exit /b 0
