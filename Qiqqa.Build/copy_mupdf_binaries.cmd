@@ -47,7 +47,7 @@ robocopy . "%1\MuPDF" *.exe *.dll /XO /NP /XF mu-office-*.exe bin2coff.exe
 
 
 
-:skip_second_chance
+:skipped_second_chance
 
 echo "### Copying done! ################################################"
 

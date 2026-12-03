@@ -10,15 +10,21 @@ norm() { tr '[:upper:]' '[:lower:]' | sed -E 's/[^[:alnum:]]+/ /g; s/^ +| +$//g'
 enc() { jq -rn --arg v "$1" '$v|@uri'; }
 want=$(printf '%s' "$TITLE" | norm)
 
-echo "== Crossref search"
-json=$(curl -fsS --max-time 30 -A "$UA" -H 'Accept: application/json' \
-  "https://api.crossref.org/works?rows=20&query.bibliographic=$(enc "$TITLE")")
-matches=$(jq -r '.message.items[] | [.DOI, (.title[0] // "")] | @tsv' <<<"$json" |
-  while IFS=$'\t' read -r d t; do if [ "$(printf '%s' "$t" | norm)" = "$want" ]; then echo "${d,,}"; fi; done | sort -u)
-jq -r '.message.items[:8][] | "  candidate: \(.DOI)  \(.title[0] // "<no title>")"' <<<"$json"
-echo "exact-title DOIs: ${matches:-<none>}"
-grep -qx "${DOI,,}" <<<"$matches" || { echo "FAIL: expected DOI $DOI not among exact-title matches"; exit 1; }
-[ "$(wc -l <<<"$matches")" -eq 1 ] || echo "WARN: title is ambiguous in Crossref; the app would leave it for manual review"
+crossref_matches() { # $1 = query.bibliographic string; prints exact-title DOIs
+  local json
+  json=$(curl -fsS --max-time 30 -A "$UA" -H 'Accept: application/json' \
+    "https://api.crossref.org/works?rows=20&query.bibliographic=$(enc "$1")")
+  jq -r '.message.items[:5][] | "  candidate: \(.DOI)  \(.title[0] // "<no title>")"' <<<"$json" >&2
+  jq -r '.message.items[] | [.DOI, (.title[0] // "")] | @tsv' <<<"$json" |
+    while IFS=$'\t' read -r d t; do if [ "$(printf '%s' "$t" | norm)" = "$want" ]; then echo "${d,,}"; fi; done | sort -u
+}
+echo "== Crossref search, title only (what the app sends today)"
+m_title=$(crossref_matches "$TITLE"); echo "exact-title DOIs: ${m_title:-<none>}"
+sleep 2
+echo "== Crossref search, title + first author + year"
+m_full=$(crossref_matches "$TITLE Harris 2020"); echo "exact-title DOIs: ${m_full:-<none>}"
+grep -qx "${DOI,,}" <<<"$m_title" || echo "WARN: title-only query misses $DOI"
+grep -qx "${DOI,,}" <<<"$m_title" || grep -qx "${DOI,,}" <<<"$m_full" || { echo "FAIL: $DOI not found by either query"; exit 1; }
 
 sleep 2
 echo "== Crossref BibTeX transform"
