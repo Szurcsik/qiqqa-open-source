@@ -201,16 +201,19 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
                     }
                     if (matches.Count == 0 && ConfigurationManager.Instance.ConfigurationRecord.Metadata_OpenAlexFallback)
                     {
+                        // A missing OpenAlex key only disables the fallback; it must not pause Crossref lookups.
                         string apiKey = Environment.GetEnvironmentVariable("OPENALEX_API_KEY");
                         if (String.IsNullOrWhiteSpace(apiKey))
                         {
-                            retryAfterUtc = DateTime.UtcNow.AddMinutes(2);
-                            return null;
+                            Logging.Warn("OpenAlex fallback skipped: OPENALEX_API_KEY is not set.");
                         }
-                        System.Threading.Thread.Sleep(1100);
-                        string bibtex = SearchOpenAlex(title, apiKey);
-                        if (!String.IsNullOrWhiteSpace(bibtex))
-                            result.Add(new JObject { ["_source"] = new JObject { ["bibtex"] = bibtex } });
+                        else
+                        {
+                            System.Threading.Thread.Sleep(1100);
+                            string bibtex = SearchOpenAlex(title, apiKey);
+                            if (!String.IsNullOrWhiteSpace(bibtex))
+                                result.Add(new JObject { ["_source"] = new JObject { ["bibtex"] = bibtex } });
+                        }
                     }
                     return result.ToString(Formatting.None);
                 }
@@ -230,8 +233,10 @@ namespace Qiqqa.Documents.PDF.MetadataSuggestions
         private static string SearchOpenAlex(string title, string apiKey)
         {
             if (ResearchAutomationRules.NormalizeTitle(title).Length < 20) return null;
-            string url = "https://api.openalex.org/works?per_page=5&search=" + Uri.EscapeDataString(title);
-            var results = JObject.Parse(DownloadCrossref(url, "application/json", apiKey))["results"] as JArray;
+            // OpenAlex documents the key as the api_key query parameter.
+            string url = "https://api.openalex.org/works?per_page=5&search=" + Uri.EscapeDataString(title)
+                + "&api_key=" + Uri.EscapeDataString(apiKey);
+            var results = JObject.Parse(DownloadCrossref(url, "application/json"))["results"] as JArray;
             if (results == null) return null;
             var titles = new List<string>();
             foreach (var work in results) titles.Add((string)work["title"]);

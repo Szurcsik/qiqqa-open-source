@@ -4,6 +4,11 @@ on:
   push:
     branches: [feature/crossref-sniffer]
   workflow_dispatch:
+    inputs:
+      build_mupdf_from_source:
+        description: 'Also try the (non-blocking) MuPDF source build'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,6 +16,14 @@ permissions:
 concurrency:
   group: research-preview-build
   cancel-in-progress: true
+
+env:
+  # Official Qiqqa v83 prerelease whose installer ships the Qiqqa-specific MuPDF fork
+  # (mutool.exe with the `metadump` command used by Utilities/PDF/MuPDF/MuPDFRenderer.cs).
+  PREBUILT_MUPDF_REPO: GerHobbelt/qiqqa-open-source
+  PREBUILT_MUPDF_TAG: v83.0.7656.6401
+  # Optional: set to the SHA256 printed by a successful run to pin the downloaded installer.
+  PREBUILT_MUPDF_SHA256: ''
 
 jobs:
   offline-rules:
@@ -25,18 +38,29 @@ jobs:
       - name: Run deterministic rules regression tests
         run: dotnet run --project ResearchAutomation.Tests/ResearchAutomation.Tests.csproj --configuration Release
 
+  provider-contract:
+    # Live check of the Crossref/OpenAlex responses the lookup code depends on. Network-dependent, so non-blocking.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Crossref and OpenAlex contract test
+        env:
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+        run: bash Qiqqa.Build/provider-contract-test.sh
+
   windows-preview:
     needs: offline-rules
     runs-on: windows-2022
-    timeout-minutes: 180
+    timeout-minutes: 120
     steps:
       - name: Enable Windows long paths before checkout
         shell: pwsh
         run: |
           git config --global core.longpaths true
           if ($LASTEXITCODE -ne 0) { throw 'Unable to configure Git long path support' }
-          git config --global --get core.longpaths
-          # Enable OS support for long-path-aware build tools as well.
           try {
             Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -Type DWord -ErrorAction Stop
           } catch {
@@ -46,92 +70,37 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
-      - name: Initialize pinned source dependencies without recursive test trees
+      - name: Initialize managed submodules (MuPDF sources are not needed here)
         shell: pwsh
         run: |
           git config --global url.https://github.com/.insteadOf git@github.com:
           if ($LASTEXITCODE -ne 0) { throw 'Git URL configuration failed' }
-          git -c submodule.recurse=false submodule update --init --jobs 4
-          if ($LASTEXITCODE -ne 0) { throw 'Qiqqa direct submodule checkout failed' }
-          # Use actual gitlinks in the pinned tree, not stale .gitmodules paths.
-          $entries = @(git -C MuPDF ls-files --stage)
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate pinned MuPDF gitlinks' }
-          $excluded = @('tesstrain','tessdoc','tessdata_contrib','tesseract_docs','tessdata_fast','tessdata_best','tesseract_langdata','langdata_LSTM','tesseract_ocr_test','tesseract_api_docs','tessconfigs','tessdata')
-          $paths = @($entries | Where-Object { $_ -match '^160000 ' } | ForEach-Object { ($_ -split '\t', 2)[1] } | Where-Object {
-            ($_ -like 'thirdparty/*') -and (($_ -split '/')[-1] -notin $excluded)
-          })
-          if ($paths.Count -eq 0) { throw 'No MuPDF dependencies identified' }
-          Write-Host ('Initializing direct MuPDF dependencies: ' + ($paths -join ', '))
-          git -C MuPDF -c submodule.recurse=false submodule update --init --jobs 4 -- @paths
-          if ($LASTEXITCODE -ne 0) { throw 'MuPDF direct dependency checkout failed' }
-          git -C MuPDF submodule status
-          # The native projects reference libraries nested in owemdjee.
-          $nestedRoot = 'MuPDF/thirdparty/owemdjee'
-          $required = @('cryptopp','cpp-terminal','highway','libarchive','dirent','nanosvg','glfw','pthread-win32','sqlite-amalgamation','sqlite','plf_nanotimer','BLAKE3','fmt','libjpeg-turbo','zstd','libwebp','googletest','jpeg-xl','brotli','abseil-cpp','libparameters','libdiagnostics','libassert','libxml2','libexpat','htmlstreamparser','crow','asio','boost','libgif','lz4','OpenEXR','opencv','opencv_contrib','libeigen','QuickJS','libbf','uint128_t','tinyexpr','libzopfli','pango','unicode-icu','fontconfig','filesystem','spdlog','lib_nas_lockfile','pmt-png-tools','squash','config','svg-charter')
-          $nestedEntries = @(git -C $nestedRoot ls-files --stage)
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate owemdjee gitlinks' }
-          $nestedPaths = @($nestedEntries | Where-Object { $_ -match '^160000 ' } | ForEach-Object { ($_ -split '\t', 2)[1] } | Where-Object { ($_ -split '/')[0] -in $required })
-          if ($nestedPaths.Count -eq 0) { throw 'No required owemdjee gitlinks found' }
-          Write-Host ('Initializing owemdjee libraries: ' + ($nestedPaths -join ', '))
-          git -C $nestedRoot -c submodule.recurse=false submodule update --init --jobs 4 -- @nestedPaths
-          if ($LASTEXITCODE -ne 0) { throw 'owemdjee dependency checkout failed' }
-          git -C $nestedRoot submodule status
+          $paths = @(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | ForEach-Object { ($_ -split ' ', 2)[1] } | Where-Object { $_ -ne 'MuPDF' })
+          if ($paths.Count -eq 0) { throw 'No submodules found in .gitmodules' }
+          Write-Host ('Initializing: ' + ($paths -join ', '))
+          git -c submodule.recurse=false submodule update --init --jobs 4 -- @paths
+          if ($LASTEXITCODE -ne 0) { throw 'Submodule checkout failed' }
+          git submodule status
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
       - uses: microsoft/setup-msbuild@v2
-      - name: Install native build and packaging prerequisites
+      - name: Install packaging prerequisites
         shell: pwsh
         run: |
-          choco install nasm innosetup -y --no-progress
+          choco install innosetup innoextract -y --no-progress
           if ($LASTEXITCODE -notin 0,1641,3010) { throw 'Dependency installation failed' }
-          $nasm = Get-ChildItem 'C:\Program Files\NASM','C:\Program Files (x86)\NASM',"$env:ChocolateyInstall\lib\nasm" -Filter nasm.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $nasm) { throw 'NASM executable not found' }
-          $env:NASMPATH = $nasm.DirectoryName
-          Add-Content $env:GITHUB_PATH $nasm.DirectoryName
-          Add-Content $env:GITHUB_ENV ('NASMPATH=' + $nasm.DirectoryName)
-          $vsnasm = Join-Path $env:RUNNER_TEMP 'VSNASM'
-          git clone https://github.com/ShiftMediaProject/VSNASM.git $vsnasm
-          if ($LASTEXITCODE -ne 0) { throw 'VSNASM checkout failed' }
-          git -C $vsnasm checkout 17e29635060397a4a4a6bee578fd3ba089939e88
-          if ($LASTEXITCODE -ne 0) { throw 'VSNASM pinned revision unavailable' }
-          $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation unavailable' }
-          $cmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          Push-Location $vsnasm
-          try {
-            cmd.exe /c "call ""$cmd"" -arch=x86 && call install_script.bat"
-            if ($LASTEXITCODE -ne 0) { throw 'VSNASM installation failed' }
-          } finally { Pop-Location }
-      - name: Prepare pinned native projects for x86
+      - name: Fetch prebuilt Qiqqa MuPDF fork binaries
         shell: pwsh
-        run: |
-          $root = 'MuPDF/platform/win32'
-          foreach ($spec in @(@{File='cryptlib.vcxproj';Pattern='(cpuid64|x64dll|x64masm)\.asm$'},@{File='libBLAKE3.vcxproj';Pattern='x86-64_windows_msvc\.asm$'})) {
-            $file = Join-Path $root $spec.File
-            [xml]$xml = Get-Content $file -Raw
-            $nodes = @($xml.SelectNodes("//*[local-name()='MASM']") | Where-Object { $_.Include -match $spec.Pattern })
-            if ($nodes.Count -eq 0) { throw "Expected x64 assembly entries not found in $file" }
-            foreach ($node in $nodes) { [void]$node.ParentNode.RemoveChild($node) }
-            $xml.Save((Resolve-Path $file).Path)
-          }
-          $file = Join-Path $root 'libjpeg-xl.vcxproj'
-          $data = Get-Content $file -Raw
-          $data = $data.Replace('../../thirdparty/owemdjee/jpeg-xl/third_party/highway;', '../../thirdparty/owemdjee/highway;../../thirdparty/owemdjee/jpeg-xl/third_party/highway;')
-          Set-Content $file $data -Encoding utf8
-          $boost = 'MuPDF/thirdparty/owemdjee/boost'
-          git -C $boost -c submodule.recurse=false submodule update --init --jobs 4
-          if ($LASTEXITCODE -ne 0) { throw 'Boost library checkout failed' }
-          if (-not (Get-Command nasm.exe -ErrorAction SilentlyContinue)) { throw 'NASM missing from build PATH' }
-      - name: Build pinned MuPDF native tools
-        shell: pwsh
-        run: |
-          msbuild MuPDF/platform/win32/mupdf.sln /t:mutool /m /p:Configuration=Release /p:Platform=x86
-          if ($LASTEXITCODE -ne 0) { throw 'Native MuPDF build failed' }
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./Qiqqa.Build/Get-PrebuiltMuPDF.ps1 -Repository $env:PREBUILT_MUPDF_REPO -Tag $env:PREBUILT_MUPDF_TAG -ExpectedSha256 $env:PREBUILT_MUPDF_SHA256 -Destination "$env:RUNNER_TEMP/mupdf-prebuilt"
       - name: Build Qiqqa and generate unsigned preview installer
         shell: pwsh
-        run: ./Qiqqa.Build/Build-ResearchPreview.ps1
+        run: ./Qiqqa.Build/Build-ResearchPreview.ps1 -NativeBinDir "$env:RUNNER_TEMP/mupdf-prebuilt"
+      - name: Installation smoke test
+        shell: pwsh
+        run: ./Qiqqa.Build/Test-ResearchPreviewInstall.ps1 -Installer artifacts/research-preview/QiqqaResearchIntelligence-preview.exe -TestPdf 'TestData/data/fixtures/PDF/keyboard-shortcuts-windows.pdf'
       - name: Upload preview installer
         uses: actions/upload-artifact@v4
         with:
@@ -141,3 +110,88 @@ jobs:
             artifacts/research-preview/QiqqaResearchIntelligence-preview.exe.sha256
           if-no-files-found: error
           retention-days: 14
+      - name: Upload smoke-test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-smoke-test-logs
+          path: artifacts/smoke-test/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  mupdf-source-build:
+    # Experimental: compile the pinned MuPDF fork from source. Does not gate the installer.
+    if: github.event_name == 'workflow_dispatch' && inputs.build_mupdf_from_source
+    runs-on: windows-2022
+    timeout-minutes: 180
+    continue-on-error: true
+    steps:
+      - name: Enable Windows long paths before checkout
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          try { Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -Type DWord -ErrorAction Stop } catch { Write-Warning 'Registry long path setting unavailable.' }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Initialize pinned MuPDF dependencies
+        shell: pwsh
+        run: |
+          git config --global url.https://github.com/.insteadOf git@github.com:
+          git -c submodule.recurse=false submodule update --init -- MuPDF
+          if ($LASTEXITCODE -ne 0) { throw 'MuPDF checkout failed' }
+          $entries = @(git -C MuPDF ls-files --stage)
+          $excluded = @('tesstrain','tessdoc','tessdata_contrib','tesseract_docs','tessdata_fast','tessdata_best','tesseract_langdata','langdata_LSTM','tesseract_ocr_test','tesseract_api_docs','tessconfigs','tessdata')
+          $paths = @($entries | Where-Object { $_ -match '^160000 ' } | ForEach-Object { ($_ -split '\t', 2)[1] } | Where-Object { ($_ -like 'thirdparty/*') -and (($_ -split '/')[-1] -notin $excluded) })
+          git -C MuPDF -c submodule.recurse=false submodule update --init --jobs 4 -- @paths
+          if ($LASTEXITCODE -ne 0) { throw 'MuPDF direct dependency checkout failed' }
+          $nestedRoot = 'MuPDF/thirdparty/owemdjee'
+          $required = @('cryptopp','cpp-terminal','highway','libarchive','dirent','nanosvg','glfw','pthread-win32','sqlite-amalgamation','sqlite','plf_nanotimer','BLAKE3','fmt','libjpeg-turbo','zstd','libwebp','googletest','jpeg-xl','brotli','abseil-cpp','libparameters','libdiagnostics','libassert','libxml2','libexpat','htmlstreamparser','crow','asio','boost','libgif','lz4','OpenEXR','opencv','opencv_contrib','libeigen','QuickJS','libbf','uint128_t','tinyexpr','libzopfli','pango','unicode-icu','fontconfig','filesystem','spdlog','lib_nas_lockfile','pmt-png-tools','squash','config','svg-charter')
+          $nestedPaths = @(git -C $nestedRoot ls-files --stage | Where-Object { $_ -match '^160000 ' } | ForEach-Object { ($_ -split '\t', 2)[1] } | Where-Object { ($_ -split '/')[0] -in $required })
+          git -C $nestedRoot -c submodule.recurse=false submodule update --init --jobs 4 -- @nestedPaths
+          if ($LASTEXITCODE -ne 0) { throw 'owemdjee dependency checkout failed' }
+          # Boost: some pinned sub-library commits no longer exist upstream; report them instead of aborting.
+          git -C "$nestedRoot/boost" -c submodule.recurse=false submodule update --init --jobs 4
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'Some Boost sub-libraries could not be checked out at their pinned commits.' }
+      - uses: microsoft/setup-msbuild@v2
+      - name: Install NASM and VSNASM
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          $nasm = Get-ChildItem 'C:\Program Files\NASM',"$env:ChocolateyInstall\lib\nasm" -Filter nasm.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nasm) { throw 'NASM executable not found' }
+          Add-Content $env:GITHUB_PATH $nasm.DirectoryName
+          Add-Content $env:GITHUB_ENV ('NASMPATH=' + $nasm.DirectoryName + '\')
+          $vsnasm = Join-Path $env:RUNNER_TEMP 'VSNASM'
+          git clone https://github.com/ShiftMediaProject/VSNASM.git $vsnasm
+          git -C $vsnasm checkout 17e29635060397a4a4a6bee578fd3ba089939e88
+          $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
+          Push-Location $vsnasm
+          try { cmd.exe /c "call ""$(Join-Path $vs 'Common7\Tools\VsDevCmd.bat')"" -arch=x86 && call install_script.bat"; if ($LASTEXITCODE -ne 0) { throw 'VSNASM installation failed' } } finally { Pop-Location }
+      - name: Prepare pinned native projects for x86
+        shell: pwsh
+        run: |
+          $root = 'MuPDF/platform/win32'
+          foreach ($spec in @(@{File='cryptlib.vcxproj';Pattern='(cpuid64|x64dll|x64masm)\.asm$'},@{File='libBLAKE3.vcxproj';Pattern='x86-64_windows_msvc\.asm$'})) {
+            $file = Join-Path $root $spec.File
+            [xml]$xml = Get-Content $file -Raw
+            foreach ($node in @($xml.SelectNodes("//*[local-name()='MASM']") | Where-Object { $_.Include -match $spec.Pattern })) { [void]$node.ParentNode.RemoveChild($node) }
+            $xml.Save((Resolve-Path $file).Path)
+          }
+          $file = Join-Path $root 'libjpeg-xl.vcxproj'
+          $data = (Get-Content $file -Raw).Replace('../../thirdparty/owemdjee/jpeg-xl/third_party/highway;', '../../thirdparty/owemdjee/highway;../../thirdparty/owemdjee/jpeg-xl/third_party/highway;')
+          Set-Content $file $data -Encoding utf8
+      - name: Build pinned MuPDF native tools
+        shell: pwsh
+        run: |
+          msbuild MuPDF/platform/win32/mupdf.sln /t:mutool /m /p:Configuration=Release /p:Platform=x86 /flp:"logfile=mupdf-build.log;verbosity=minimal"
+          if ($LASTEXITCODE -ne 0) { throw 'Native MuPDF build failed' }
+      - name: Upload MuPDF build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mupdf-source-build-log
+          path: mupdf-build.log
+          if-no-files-found: ignore
